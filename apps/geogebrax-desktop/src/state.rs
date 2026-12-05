@@ -1,8 +1,7 @@
-use geogebrax_core::construction::{
-    Construction, ConstructionError, MathType, ObjectId, ObjectStatus,
-};
+use geogebrax_core::construction::{Construction, ConstructionError, ObjectId, ObjectStatus};
 use geogebrax_core::graph::GraphBounds;
 use geogebrax_core::viewport::Point2;
+use std::collections::HashSet;
 
 /// View-only transform; mathematical definitions remain in `Construction`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -79,6 +78,10 @@ pub struct DesktopState {
     pub camera: Camera,
     pub selected: Option<ObjectId>,
     pub error: Option<String>,
+    pub hidden: HashSet<ObjectId>,
+    pub appearance_revision: u64,
+    pub show_axes: bool,
+    pub show_grid: bool,
 }
 
 fn describe_error(error: &ConstructionError) -> String {
@@ -102,6 +105,10 @@ impl DesktopState {
             camera: Camera::default(),
             selected: None,
             error: None,
+            hidden: HashSet::new(),
+            appearance_revision: 0,
+            show_axes: true,
+            show_grid: true,
         }
     }
 
@@ -120,14 +127,32 @@ impl DesktopState {
             self.error = Some(message.clone());
             return Err(message);
         }
-        if let Some((_, source)) = text.split_once('=')
+        let geometry_command = text.split_once('=').is_some_and(|(_, body)| {
+            [
+                "Point(",
+                "Segment(",
+                "Line(",
+                "Ray(",
+                "Circle(",
+                "Polygon(",
+                "Intersect(",
+            ]
+            .iter()
+            .any(|name| body.trim_start().starts_with(name))
+        });
+        if !geometry_command
+            && let Some((_, source)) = text.split_once('=')
             && let Err(error) = geogebrax_core::expression::parse(source.trim())
         {
             let message = format!("Invalid expression: {error:?}");
             self.error = Some(message.clone());
             return Err(message);
         }
-        let id = match self.construction.define_function(text) {
+        let id = match if geometry_command {
+            geogebrax_core::commands::execute(&mut self.construction, text)
+        } else {
+            self.construction.define_function(text)
+        } {
             Ok(id) => id,
             Err(error) => {
                 let message = describe_error(&error);
@@ -142,7 +167,7 @@ impl DesktopState {
                 Ok(id)
             }
             status => {
-                let message = format!("Invalid function: {status:?}");
+                let message = format!("Undefined object: {status:?}");
                 self.error = Some(message.clone());
                 Err(message)
             }
@@ -152,22 +177,42 @@ impl DesktopState {
     pub fn delete_selected(&mut self) -> Result<(), String> {
         let id = self
             .selected
-            .ok_or_else(|| "Select a function to delete".to_string())?;
+            .ok_or_else(|| "Select an object to delete".to_string())?;
         self.construction.delete(id).map_err(|error| {
             let message = describe_error(&error);
             self.error = Some(message.clone());
             message
         })?;
         self.selected = None;
+        self.hidden.remove(&id);
+        self.appearance_revision += 1;
         self.error = None;
         Ok(())
     }
 
-    pub fn functions(&self) -> impl Iterator<Item = (ObjectId, &str, &ObjectStatus)> {
-        self.construction
-            .objects()
-            .filter(|obj| obj.kind == MathType::Function1)
-            .map(|obj| (obj.id, obj.label.as_str(), &obj.status))
+    pub fn is_visible(&self, id: ObjectId) -> bool {
+        !self.hidden.contains(&id)
+    }
+
+    pub fn toggle_visibility(&mut self, id: ObjectId) -> Result<(), String> {
+        if self.construction.get(id).is_none() {
+            return Err("Object no longer exists".into());
+        }
+        if !self.hidden.insert(id) {
+            self.hidden.remove(&id);
+        }
+        self.appearance_revision += 1;
+        Ok(())
+    }
+
+    pub fn toggle_axes(&mut self) {
+        self.show_axes = !self.show_axes;
+        self.appearance_revision += 1;
+    }
+
+    pub fn toggle_grid(&mut self) {
+        self.show_grid = !self.show_grid;
+        self.appearance_revision += 1;
     }
 }
 
@@ -259,5 +304,61 @@ mod tests {
         assert_eq!(state.construction.evaluate_function(id, 3.0), Ok(9.0));
         state.delete_selected().unwrap();
         assert!(state.construction.get(id).is_none());
+    }
+
+    #[test]
+    fn geometry_commands_share_state_with_functions() {
+        let mut state = DesktopState::empty();
+        let f = state.submit("f(x) = x^2").unwrap();
+        let a = state.submit("A = Point(1, 2)").unwrap();
+        let b = state.submit("B = Point(4, 3)").unwrap();
+        let s = state.submit("s = Segment(A, B)").unwrap();
+        assert_eq!(state.construction.dependencies(s).unwrap(), &[a, b]);
+        assert_eq!(state.construction.evaluate_function(f, 3.0), Ok(9.0));
+        assert_eq!(state.selected, Some(s));
+        state.delete_selected().unwrap();
+        assert!(state.construction.get(s).is_none());
+        assert!(state.construction.get(a).is_some());
+        assert!(state.submit("bad = Segment(A, unknown)").is_err());
+        assert!(state.construction.by_label("bad").is_none());
+    }
+
+    #[test]
+    fn visibility_preserves_identity_dependencies_and_revision() {
+        let mut state = DesktopState::empty();
+        let a = state.submit("A = Point(1, 2)").unwrap();
+        let b = state.submit("B = Point(4, 3)").unwrap();
+        let segment = state.submit("s = Segment(A, B)").unwrap();
+        let construction_revision = state.construction.revision();
+        let appearance_revision = state.appearance_revision;
+        assert!(state.is_visible(a));
+        state.toggle_visibility(a).unwrap();
+        assert!(!state.is_visible(a));
+        assert!(state.is_visible(segment));
+        assert_eq!(state.construction.dependencies(segment).unwrap(), &[a, b]);
+        assert_eq!(state.construction.revision(), construction_revision);
+        assert_eq!(state.appearance_revision, appearance_revision + 1);
+        state.toggle_visibility(a).unwrap();
+        assert!(state.is_visible(a));
+        assert!(state.toggle_visibility(ObjectId(u64::MAX)).is_err());
+        assert_eq!(state.appearance_revision, appearance_revision + 2);
+        state.selected = Some(a);
+        assert!(state.delete_selected().is_err());
+        state.selected = Some(segment);
+        state.delete_selected().unwrap();
+        state.selected = Some(a);
+        state.delete_selected().unwrap();
+        assert!(!state.hidden.contains(&a));
+    }
+
+    #[test]
+    fn graphics_options_change_only_appearance() {
+        let mut state = DesktopState::with_examples();
+        let revision = state.construction.revision();
+        state.toggle_axes();
+        state.toggle_grid();
+        assert!(!state.show_axes && !state.show_grid);
+        assert_eq!(state.construction.revision(), revision);
+        assert_eq!(state.appearance_revision, 2);
     }
 }

@@ -1,6 +1,6 @@
 # Construction object model and dependency graph
 
-Status: scalar/point/function registry, binding and incremental dependency propagation implemented in `geogebrax-core`. The [function engine and sampler](FUNCTION_ENGINE.md) are now implemented. This document retains the broader design and marks later features below. The crate remains independent of GPUI.
+Status: scalar/point/function registry, binding and incremental dependency propagation implemented in `geogebrax-core`. Lines, segments, rays, circles, polygons and intersection sets now use the same registry and update graph; see [geometry engine](GEOMETRY_ENGINE.md). The crate remains independent of GPUI.
 
 ## Implemented API (2026-12-05)
 
@@ -8,7 +8,7 @@ Status: scalar/point/function registry, binding and incremental dependency propa
 
 Scalar expression syntax errors create an `Invalid` object that can later be corrected. Unknown names and wrong types reject the edit. Defined expressions refer to bound object IDs even after label rename. Free scalar edits can be batched with `set_scalars`; the complete batch is validated first and shared descendants execute once. `ObjectStatus` distinguishes valid, undefined and invalid results. Runtime division by zero, domain and non-finite results become `Undefined`; an invalid upstream object makes its dependents undefined. [Binding](../crates/geogebrax-core/src/binding.rs) supports local function parameters separately from captured `ObjectId`s.
 
-The current implementation uses one output per operation, though operations and objects are stored separately and operations have an output list. Actual multi-output operations, line/vector/circle/polygon values, edit batches mixing object types, persistence and GPUI remain future work. `MathType` reserves names for future kinds; scalar, 2D point and one-argument function values can currently be constructed. The source string for an expression is retained for editing, while the bound ID graph is authoritative; future serialization must preserve these IDs or regenerate bindings safely. The parser now treats `f(x)` as a function call, bound to a function object ID.
+The current implementation uses one output per operation, though operations and objects are stored separately and operations have an output list. Multi-output operations, vectors, mixed-type edit batches and persistence remain future work. Geometry values and intersection sets are now constructible; an intersection set stores zero, one or two points in one object. The source string for an expression is retained for editing, while the bound ID graph is authoritative; future serialization must preserve these IDs or regenerate bindings safely. The parser treats `f(x)` as a function call, bound to a function object ID.
 
 ## Current core review
 

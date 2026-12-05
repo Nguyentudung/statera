@@ -2,6 +2,7 @@
 
 use crate::binding::{self, BoundExpr};
 use crate::expression::{self, Expr};
+use crate::geometry::{self, Circle2, GeometryError, Line2, Polygon2};
 use crate::viewport::Point2;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
@@ -17,8 +18,11 @@ pub enum MathType {
     Point2,
     Vector2,
     Line2,
+    Segment2,
+    Ray2,
     Circle2,
     Polygon2,
+    Intersections2,
     Function1,
     Point3,
     Plane3,
@@ -29,6 +33,12 @@ pub enum MathType {
 pub enum MathValue {
     Scalar(f64),
     Point2(Point2),
+    Line2(Line2),
+    Segment2(Point2, Point2),
+    Ray2(Line2),
+    Circle2(Circle2),
+    Polygon2(Polygon2),
+    Intersections2(Vec<Point2>),
     Function1(FunctionValue),
 }
 
@@ -44,6 +54,7 @@ pub enum UndefinedReason {
     Upstream(ObjectId),
     Evaluation(expression::Error),
     NonFinite,
+    Geometry(GeometryError),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -112,6 +123,25 @@ enum Definition {
         a: ObjectId,
         b: ObjectId,
     },
+    TwoPoints {
+        a: ObjectId,
+        b: ObjectId,
+        kind: MathType,
+    },
+    CircleRadius {
+        center: ObjectId,
+        radius: BoundExpr,
+    },
+    CirclePoints {
+        points: Vec<ObjectId>,
+    },
+    Polygon {
+        points: Vec<ObjectId>,
+    },
+    Intersection {
+        a: ObjectId,
+        b: ObjectId,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -164,6 +194,16 @@ impl Construction {
             .get(&id)
             .ok_or(ConstructionError::MissingDependency(id))?;
         Ok(self.operations[&obj.producer].evaluation_count)
+    }
+
+    pub fn is_free_point(&self, id: ObjectId) -> bool {
+        self.get(id).is_some_and(|obj| {
+            obj.kind == MathType::Point2
+                && matches!(
+                    self.operations[&obj.producer].definition,
+                    Definition::PointSource(_)
+                )
+        })
     }
 
     /// Output IDs evaluated in the most recent mathematical update.
@@ -430,6 +470,137 @@ impl Construction {
             MathType::Point2,
             Definition::Midpoint { a, b },
             inputs,
+        )
+    }
+
+    /// A line, segment, or ray produced by two existing point objects.
+    pub fn add_two_point_geometry(
+        &mut self,
+        label: &str,
+        kind: MathType,
+        a: ObjectId,
+        b: ObjectId,
+    ) -> Result<ObjectId, ConstructionError> {
+        if !matches!(kind, MathType::Line2 | MathType::Segment2 | MathType::Ray2) {
+            return Err(ConstructionError::InvalidOperation(
+                "expected line, segment, or ray",
+            ));
+        }
+        self.require_type(a, MathType::Point2)?;
+        self.require_type(b, MathType::Point2)?;
+        self.insert(
+            label,
+            kind,
+            Definition::TwoPoints { a, b, kind },
+            BTreeSet::from([a, b]).into_iter().collect(),
+        )
+    }
+
+    pub fn add_circle_radius(
+        &mut self,
+        label: &str,
+        center: ObjectId,
+        source: &str,
+    ) -> Result<ObjectId, ConstructionError> {
+        self.require_type(center, MathType::Point2)?;
+        let expr = expression::parse(source).map_err(ConstructionError::InvalidExpression)?;
+        let radius = self.bind_scalar(&expr)?;
+        let mut inputs = radius.dependencies();
+        inputs.insert(center);
+        self.insert(
+            label,
+            MathType::Circle2,
+            Definition::CircleRadius { center, radius },
+            inputs.into_iter().collect(),
+        )
+    }
+
+    pub fn add_circle_points(
+        &mut self,
+        label: &str,
+        points: &[ObjectId],
+    ) -> Result<ObjectId, ConstructionError> {
+        if !matches!(points.len(), 2 | 3) {
+            return Err(ConstructionError::InvalidOperation(
+                "circle needs two or three points",
+            ));
+        }
+        for id in points {
+            self.require_type(*id, MathType::Point2)?;
+        }
+        self.insert(
+            label,
+            MathType::Circle2,
+            Definition::CirclePoints {
+                points: points.into(),
+            },
+            points
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+        )
+    }
+
+    pub fn add_polygon(
+        &mut self,
+        label: &str,
+        points: &[ObjectId],
+    ) -> Result<ObjectId, ConstructionError> {
+        if points.len() < 3 {
+            return Err(ConstructionError::InvalidOperation(
+                "polygon needs at least three points",
+            ));
+        }
+        for id in points {
+            self.require_type(*id, MathType::Point2)?;
+        }
+        self.insert(
+            label,
+            MathType::Polygon2,
+            Definition::Polygon {
+                points: points.into(),
+            },
+            points
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+        )
+    }
+
+    pub fn add_intersections(
+        &mut self,
+        label: &str,
+        a: ObjectId,
+        b: ObjectId,
+    ) -> Result<ObjectId, ConstructionError> {
+        let left = self
+            .get(a)
+            .ok_or(ConstructionError::MissingDependency(a))?
+            .kind;
+        let right = self
+            .get(b)
+            .ok_or(ConstructionError::MissingDependency(b))?
+            .kind;
+        if !matches!(
+            (left, right),
+            (MathType::Line2, MathType::Line2)
+                | (MathType::Line2, MathType::Circle2)
+                | (MathType::Circle2, MathType::Line2)
+                | (MathType::Circle2, MathType::Circle2)
+        ) {
+            return Err(ConstructionError::InvalidOperation(
+                "intersection needs lines or circles",
+            ));
+        }
+        self.insert(
+            label,
+            MathType::Intersections2,
+            Definition::Intersection { a, b },
+            BTreeSet::from([a, b]).into_iter().collect(),
         )
     }
 
@@ -759,6 +930,10 @@ impl Construction {
         };
         let local = |name: &str| Err(expression::Error::UnknownVariable(name.into()));
         let function = |id, x| self.evaluate_function(id, x);
+        let point = |id: ObjectId| match &self.objects[&id].status {
+            ObjectStatus::Valid(MathValue::Point2(value)) => *value,
+            _ => unreachable!("point input type was checked"),
+        };
         match &record.definition {
             Definition::ScalarSource(value) => ObjectStatus::Valid(MathValue::Scalar(*value)),
             Definition::PointSource(point) => ObjectStatus::Valid(MathValue::Point2(*point)),
@@ -802,10 +977,6 @@ impl Construction {
                 }
             }
             Definition::Midpoint { a, b } => {
-                let point = |id| match &self.objects[&id].status {
-                    ObjectStatus::Valid(MathValue::Point2(point)) => *point,
-                    _ => unreachable!("midpoint input type was checked"),
-                };
                 let (a, b) = (point(*a), point(*b));
                 let p = Point2 {
                     x: a.x / 2.0 + b.x / 2.0,
@@ -816,6 +987,83 @@ impl Construction {
                 } else {
                     ObjectStatus::Undefined(UndefinedReason::NonFinite)
                 }
+            }
+            Definition::TwoPoints { a, b, kind } => {
+                let (a, b) = (point(*a), point(*b));
+                match Line2::through(a, b) {
+                    Ok(line) => ObjectStatus::Valid(match kind {
+                        MathType::Line2 => MathValue::Line2(line),
+                        MathType::Segment2 => MathValue::Segment2(a, b),
+                        MathType::Ray2 => MathValue::Ray2(line),
+                        _ => unreachable!("geometry kind checked before insert"),
+                    }),
+                    Err(error) => ObjectStatus::Undefined(UndefinedReason::Geometry(error)),
+                }
+            }
+            Definition::CircleRadius { center, radius } => {
+                match radius.evaluate_with_functions(&scalar, &local, &function) {
+                    Ok(value) => match Circle2::new(point(*center), value) {
+                        Ok(circle) => ObjectStatus::Valid(MathValue::Circle2(circle)),
+                        Err(error) => ObjectStatus::Undefined(UndefinedReason::Geometry(error)),
+                    },
+                    Err(error) => ObjectStatus::Undefined(UndefinedReason::Evaluation(error)),
+                }
+            }
+            Definition::CirclePoints { points } => {
+                let result = if points.len() == 2 {
+                    Circle2::through(point(points[0]), point(points[1]))
+                } else {
+                    Circle2::through_three(point(points[0]), point(points[1]), point(points[2]))
+                };
+                match result {
+                    Ok(circle) => ObjectStatus::Valid(MathValue::Circle2(circle)),
+                    Err(error) => ObjectStatus::Undefined(UndefinedReason::Geometry(error)),
+                }
+            }
+            Definition::Polygon { points } => {
+                match Polygon2::new(points.iter().map(|id| point(*id)).collect()) {
+                    Ok(polygon) => ObjectStatus::Valid(MathValue::Polygon2(polygon)),
+                    Err(error) => ObjectStatus::Undefined(UndefinedReason::Geometry(error)),
+                }
+            }
+            Definition::Intersection { a, b } => {
+                let left = &self.objects[a].status;
+                let right = &self.objects[b].status;
+                if match (left, right) {
+                    (
+                        ObjectStatus::Valid(MathValue::Line2(x)),
+                        ObjectStatus::Valid(MathValue::Line2(y)),
+                    ) => geometry::lines_coincident(*x, *y),
+                    (
+                        ObjectStatus::Valid(MathValue::Circle2(x)),
+                        ObjectStatus::Valid(MathValue::Circle2(y)),
+                    ) => x == y,
+                    _ => false,
+                } {
+                    return ObjectStatus::Undefined(UndefinedReason::Geometry(
+                        GeometryError::InfiniteIntersections,
+                    ));
+                }
+                let points = match (left, right) {
+                    (
+                        ObjectStatus::Valid(MathValue::Line2(x)),
+                        ObjectStatus::Valid(MathValue::Line2(y)),
+                    ) => geometry::line_line(*x, *y),
+                    (
+                        ObjectStatus::Valid(MathValue::Line2(x)),
+                        ObjectStatus::Valid(MathValue::Circle2(y)),
+                    ) => geometry::line_circle(*x, *y),
+                    (
+                        ObjectStatus::Valid(MathValue::Circle2(x)),
+                        ObjectStatus::Valid(MathValue::Line2(y)),
+                    ) => geometry::line_circle(*y, *x),
+                    (
+                        ObjectStatus::Valid(MathValue::Circle2(x)),
+                        ObjectStatus::Valid(MathValue::Circle2(y)),
+                    ) => geometry::circle_circle(*x, *y),
+                    _ => unreachable!("intersection input types were checked"),
+                };
+                ObjectStatus::Valid(MathValue::Intersections2(points))
             }
         }
     }

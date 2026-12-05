@@ -1,6 +1,6 @@
 # GPUI desktop architecture
 
-The desktop binary is `apps/geogebrax-desktop` at workspace version `0.0.1`. It uses GPUI `0.2.2` (pinned in the workspace manifest) with its X11 backend on Linux. The implementation was checked against that release's `hello_world`, `painting`, and `input` examples and its `canvas`, event, and text APIs. The mathematical core has no GPUI dependency.
+The desktop binary is `apps/geogebrax-desktop` at workspace version `0.0.2`. It uses GPUI `0.2.2` (pinned in the workspace manifest) with its X11 backend on Linux. The implementation was checked against that release's `hello_world`, `painting`, and `input` examples and its `canvas`, event, and text APIs. The mathematical core has no GPUI dependency.
 
 `DesktopView` owns one `DesktopState`, the input text, focus state, and drag state. `DesktopState` owns the core `Construction` and a view-only `Camera`. Function entry goes through `Construction::define_function`; the Algebra View reads `ObjectRecord`s and `expression_source` from that registry. No second function registry exists. Redefinition uses the same object ID. Deletion delegates to `Construction::delete`, which can reject a function with dependents; the UI shows the error.
 
@@ -8,7 +8,9 @@ The graph is a GPUI canvas. Its prepaint callback calls `prepare_scene` using th
 
 Camera mapping uses independent pixels-per-unit scales: `sx = width/2 + (x-center_x)*x_scale`, `sy = height/2 - (y-center_y)*y_scale`. Wheel zoom preserves the world point under the cursor, subject to scale clamping. Drag updates the camera center by the cursor delta. Canvas bounds are captured from GPUI layout, so resizing changes sampling bounds without changing mathematical definitions.
 
-The UI is currently a single GPUI view because it has one state owner and a small number of controls. The basic keyboard input handles printable characters, Backspace, Escape, and Enter. Native text selection, clipboard editing, IME composition, function visibility, style editing, and persistent documents are later work. Sampling runs synchronously during canvas prepaint; profile frame times before adding a cache or background work.
+The UI is currently a single GPUI view because it has one state owner and a small number of controls. The basic keyboard input handles printable characters, Backspace, Escape, and Enter when the optional Input Bar is focused. Native text selection, clipboard editing, IME composition, style editing, and persistent documents are later work. Sampling runs synchronously when the camera, construction, selection, appearance or size changes. An unchanged repaint reuses an `Rc<Scene>` cache; real GPU frame times remain unmeasured.
+
+The shell has a menu row and compact grouped toolboxes above the Algebra/Graphics split; zoom controls remain in the Graphics View. Tool state and pending point IDs stay in `DesktopView`; mathematical values stay in `Construction`. Graph clicks create/select points and collect vertices, while dragging a free point calls `Construction::set_point`. A cached scene supplies stroke hit testing for selecting functions and geometry in Graphics View. The Algebra View uses GPUI 0.2.2's `uniform_list` and a persistent `UniformListScrollHandle` to prepare only visible rows; its visibility control updates `DesktopState.hidden` without changing the construction. `appearance_revision` invalidates the scene cache after visibility or axes/grid changes. Core geometry values become screen-space strokes, polygon fills and point markers during scene preparation; the paint callback constructs GPUI paths. See [GEOMETRY_ENGINE.md](GEOMETRY_ENGINE.md) for command syntax and current interaction limits.
 
 ## Native window and graph controls
 

@@ -1,5 +1,5 @@
 use crate::state::DesktopState;
-use geogebrax_core::construction::{MathType, ObjectId, ObjectStatus};
+use geogebrax_core::construction::{MathType, MathValue, ObjectId, ObjectStatus};
 use geogebrax_core::graph::{SamplingConfig, sample_function_in_bounds};
 use geogebrax_core::viewport::Point2;
 
@@ -10,6 +10,7 @@ pub enum StrokeKind {
     Grid,
     Axis,
     Function(ObjectId),
+    Geometry(ObjectId),
 }
 
 pub struct Stroke {
@@ -27,6 +28,8 @@ pub struct Label {
 #[derive(Default)]
 pub struct Scene {
     pub strokes: Vec<Stroke>,
+    pub fills: Vec<Vec<Point2>>,
+    pub markers: Vec<(Point2, u32)>,
     pub labels: Vec<Label>,
     pub issues: Vec<String>,
 }
@@ -93,21 +96,25 @@ pub fn prepare_scene(state: &DesktopState, width: f64, height: f64) -> Scene {
             .world_to_screen(Point2 { x, y: 0.0 }, width, height)
             .x;
         if tick != 0 {
-            stroke(
-                &mut scene,
-                StrokeKind::Grid,
-                0xe6eaf0,
-                1.0,
-                Point2 { x: sx, y: 0.0 },
-                Point2 { x: sx, y: height },
-            );
-            scene.labels.push(Label {
-                text: axis_label(x),
-                position: Point2 {
-                    x: sx + 3.0,
-                    y: label_y + 3.0,
-                },
-            });
+            if state.show_grid {
+                stroke(
+                    &mut scene,
+                    StrokeKind::Grid,
+                    0xe6eaf0,
+                    1.0,
+                    Point2 { x: sx, y: 0.0 },
+                    Point2 { x: sx, y: height },
+                );
+            }
+            if state.show_axes {
+                scene.labels.push(Label {
+                    text: axis_label(x),
+                    position: Point2 {
+                        x: sx + 3.0,
+                        y: label_y + 3.0,
+                    },
+                });
+            }
         }
     }
     let y_start = (bounds.y_min / y_step).ceil() as i64;
@@ -118,24 +125,28 @@ pub fn prepare_scene(state: &DesktopState, width: f64, height: f64) -> Scene {
             .world_to_screen(Point2 { x: 0.0, y }, width, height)
             .y;
         if tick != 0 {
-            stroke(
-                &mut scene,
-                StrokeKind::Grid,
-                0xe6eaf0,
-                1.0,
-                Point2 { x: 0.0, y: sy },
-                Point2 { x: width, y: sy },
-            );
-            scene.labels.push(Label {
-                text: axis_label(y),
-                position: Point2 {
-                    x: label_x + 5.0,
-                    y: sy + 3.0,
-                },
-            });
+            if state.show_grid {
+                stroke(
+                    &mut scene,
+                    StrokeKind::Grid,
+                    0xe6eaf0,
+                    1.0,
+                    Point2 { x: 0.0, y: sy },
+                    Point2 { x: width, y: sy },
+                );
+            }
+            if state.show_axes {
+                scene.labels.push(Label {
+                    text: axis_label(y),
+                    position: Point2 {
+                        x: label_x + 5.0,
+                        y: sy + 3.0,
+                    },
+                });
+            }
         }
     }
-    if (0.0..=height).contains(&axis_y) {
+    if state.show_axes && (0.0..=height).contains(&axis_y) {
         stroke(
             &mut scene,
             StrokeKind::Axis,
@@ -148,7 +159,7 @@ pub fn prepare_scene(state: &DesktopState, width: f64, height: f64) -> Scene {
             },
         );
     }
-    if (0.0..=width).contains(&axis_x) {
+    if state.show_axes && (0.0..=width).contains(&axis_x) {
         stroke(
             &mut scene,
             StrokeKind::Axis,
@@ -161,7 +172,7 @@ pub fn prepare_scene(state: &DesktopState, width: f64, height: f64) -> Scene {
             },
         );
     }
-    if (0.0..=width).contains(&axis_x) && (0.0..=height).contains(&axis_y) {
+    if state.show_axes && (0.0..=width).contains(&axis_x) && (0.0..=height).contains(&axis_y) {
         scene.labels.push(Label {
             text: "0".into(),
             position: Point2 {
@@ -182,7 +193,14 @@ pub fn prepare_scene(state: &DesktopState, width: f64, height: f64) -> Scene {
         .filter(|object| object.kind == MathType::Function1)
         .enumerate()
     {
-        let color = CURVE_COLORS[color_index % CURVE_COLORS.len()];
+        if !state.is_visible(object.id) {
+            continue;
+        }
+        let color = if state.selected == Some(object.id) {
+            0xe28c24
+        } else {
+            CURVE_COLORS[color_index % CURVE_COLORS.len()]
+        };
         if !matches!(object.status, ObjectStatus::Valid(_)) {
             continue;
         }
@@ -194,7 +212,24 @@ pub fn prepare_scene(state: &DesktopState, width: f64, height: f64) -> Scene {
                         .into_iter()
                         .map(|point| camera.world_to_screen(point, width, height))
                         .collect::<Vec<_>>();
-                    append_clipped(&mut scene, object.id, color, &points, width, height);
+                    append_clipped(
+                        &mut scene,
+                        StrokeKind::Function(object.id),
+                        color,
+                        &points,
+                        width,
+                        height,
+                    );
+                }
+                if state.selected == Some(object.id) {
+                    for stroke in scene
+                        .strokes
+                        .iter_mut()
+                        .rev()
+                        .take_while(|stroke| stroke.kind == StrokeKind::Function(object.id))
+                    {
+                        stroke.width = 3.0;
+                    }
                 }
                 if curve.truncated {
                     scene
@@ -205,12 +240,116 @@ pub fn prepare_scene(state: &DesktopState, width: f64, height: f64) -> Scene {
             Err(error) => scene.issues.push(format!("{}: {error:?}", object.label)),
         }
     }
+    let extent = (width / camera.x_scale + height / camera.y_scale) * 4.0;
+    for object in state.construction.objects() {
+        if !state.is_visible(object.id) {
+            continue;
+        }
+        let ObjectStatus::Valid(value) = &object.status else {
+            continue;
+        };
+        let color = if state.selected == Some(object.id) {
+            0xe28c24
+        } else {
+            0x26836c
+        };
+        let line_width = if state.selected == Some(object.id) {
+            3.0
+        } else {
+            2.0
+        };
+        let add_line = |a: Point2, b: Point2, scene: &mut Scene| {
+            let a = camera.world_to_screen(a, width, height);
+            let b = camera.world_to_screen(b, width, height);
+            if let Some((a, b)) = clip(a, b, width, height) {
+                scene.strokes.push(Stroke {
+                    kind: StrokeKind::Geometry(object.id),
+                    color,
+                    width: line_width,
+                    points: vec![a, b],
+                });
+            }
+        };
+        match value {
+            MathValue::Point2(p) => {
+                let screen = camera.world_to_screen(*p, width, height);
+                if (0.0..=width).contains(&screen.x) && (0.0..=height).contains(&screen.y) {
+                    scene.markers.push((screen, color));
+                    scene.labels.push(Label {
+                        text: object.label.clone(),
+                        position: Point2 {
+                            x: screen.x + 8.0,
+                            y: screen.y - 7.0,
+                        },
+                    });
+                }
+            }
+            MathValue::Segment2(a, b) => add_line(*a, *b, &mut scene),
+            MathValue::Line2(line) => {
+                add_line(line.point_at(-extent), line.point_at(extent), &mut scene)
+            }
+            MathValue::Ray2(line) => add_line(line.origin, line.point_at(extent), &mut scene),
+            MathValue::Circle2(circle) => {
+                let n = (std::f64::consts::TAU * circle.radius * camera.x_scale.max(camera.y_scale)
+                    / 6.0)
+                    .ceil()
+                    .clamp(48.0, 512.0) as usize;
+                let mut path = Vec::with_capacity(n + 1);
+                for i in 0..=n {
+                    let angle = std::f64::consts::TAU * i as f64 / n as f64;
+                    path.push(camera.world_to_screen(
+                        Point2 {
+                            x: circle.center.x + circle.radius * angle.cos(),
+                            y: circle.center.y + circle.radius * angle.sin(),
+                        },
+                        width,
+                        height,
+                    ));
+                }
+                append_clipped(
+                    &mut scene,
+                    StrokeKind::Geometry(object.id),
+                    color,
+                    &path,
+                    width,
+                    height,
+                );
+            }
+            MathValue::Polygon2(polygon) => {
+                let points: Vec<_> = polygon
+                    .vertices
+                    .iter()
+                    .map(|p| camera.world_to_screen(*p, width, height))
+                    .collect();
+                scene.fills.push(points.clone());
+                for (a, b) in points.iter().zip(points.iter().cycle().skip(1)) {
+                    if let Some((a, b)) = clip(*a, *b, width, height) {
+                        scene.strokes.push(Stroke {
+                            kind: StrokeKind::Geometry(object.id),
+                            color,
+                            width: line_width,
+                            points: vec![a, b],
+                        });
+                    }
+                }
+            }
+            MathValue::Intersections2(points) => {
+                for p in points {
+                    let screen = camera.world_to_screen(*p, width, height);
+                    if (0.0..=width).contains(&screen.x) && (0.0..=height).contains(&screen.y) {
+                        scene.markers.push((screen, color));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
     scene
 }
 
 fn append_clipped(
     scene: &mut Scene,
-    id: ObjectId,
+    kind: StrokeKind,
     color: u32,
     points: &[Point2],
     width: f64,
@@ -223,7 +362,7 @@ fn append_clipped(
                 (last.x - a.x).abs() > 1e-6 || (last.y - a.y).abs() > 1e-6
             }) {
                 scene.strokes.push(Stroke {
-                    kind: StrokeKind::Function(id),
+                    kind,
                     color,
                     width: 2.0,
                     points: std::mem::take(&mut current),
@@ -235,7 +374,7 @@ fn append_clipped(
             current.push(b);
         } else if current.len() >= 2 {
             scene.strokes.push(Stroke {
-                kind: StrokeKind::Function(id),
+                kind,
                 color,
                 width: 2.0,
                 points: std::mem::take(&mut current),
@@ -244,7 +383,7 @@ fn append_clipped(
     }
     if current.len() >= 2 {
         scene.strokes.push(Stroke {
-            kind: StrokeKind::Function(id),
+            kind,
             color,
             width: 2.0,
             points: current,
@@ -333,6 +472,124 @@ mod tests {
         .unwrap();
         assert_eq!(clipped.0.x, 0.0);
         assert_eq!(clipped.1.x, 100.0);
+    }
+
+    #[test]
+    fn geometry_scene_preparation_and_selection() {
+        let mut state = DesktopState::empty();
+        let a = state.submit("A = Point(0, 0)").unwrap();
+        state.submit("B = Point(2, 0)").unwrap();
+        state.submit("C = Point(0, 2)").unwrap();
+        let polygon = state.submit("poly = Polygon(A, B, C)").unwrap();
+        state.submit("s = Segment(A, B)").unwrap();
+        let scene = prepare_scene(&state, 800.0, 600.0);
+        assert_eq!(scene.fills.len(), 1);
+        assert_eq!(scene.markers.len(), 3);
+        assert!(
+            scene
+                .strokes
+                .iter()
+                .any(|stroke| stroke.kind == StrokeKind::Geometry(polygon))
+        );
+        state.selected = Some(a);
+        let selected = prepare_scene(&state, 800.0, 600.0);
+        assert_ne!(scene.markers[0].1, selected.markers[0].1);
+    }
+
+    #[test]
+    fn visibility_axes_and_grid_are_independent() {
+        let mut state = DesktopState::empty();
+        let f = state.submit("f(x) = x^2").unwrap();
+        let p = state.submit("P = Point(1, 1)").unwrap();
+        let before = prepare_scene(&state, 800.0, 600.0);
+        assert!(
+            before
+                .strokes
+                .iter()
+                .any(|s| s.kind == StrokeKind::Function(f))
+        );
+        assert_eq!(before.markers.len(), 1);
+        state.toggle_visibility(f).unwrap();
+        state.toggle_visibility(p).unwrap();
+        let hidden = prepare_scene(&state, 800.0, 600.0);
+        assert!(
+            !hidden
+                .strokes
+                .iter()
+                .any(|s| s.kind == StrokeKind::Function(f))
+        );
+        assert!(hidden.markers.is_empty());
+        assert!(hidden.strokes.iter().any(|s| s.kind == StrokeKind::Grid));
+        state.toggle_grid();
+        state.toggle_axes();
+        let blank = prepare_scene(&state, 800.0, 600.0);
+        assert!(
+            !blank
+                .strokes
+                .iter()
+                .any(|s| matches!(s.kind, StrokeKind::Grid | StrokeKind::Axis))
+        );
+        assert!(blank.labels.is_empty());
+    }
+
+    #[test]
+    #[ignore]
+    fn large_construction_scene_benchmark() {
+        for count in [100, 1_000, 5_000] {
+            let mut state = DesktopState::empty();
+            for index in 0..count {
+                state
+                    .construction
+                    .add_point(
+                        &format!("P{index}"),
+                        Point2 {
+                            x: (index % 100) as f64 / 10.0,
+                            y: (index / 100) as f64 / 10.0,
+                        },
+                    )
+                    .unwrap();
+            }
+            let start = std::time::Instant::now();
+            for _ in 0..10 {
+                std::hint::black_box(prepare_scene(&state, 1100.0, 650.0));
+            }
+            println!(
+                "{count} points: {:.3} ms/CPU scene",
+                start.elapsed().as_secs_f64() * 100.0
+            );
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn geometry_scene_preparation_benchmark() {
+        let mut state = DesktopState::empty();
+        let a = state.submit("A = Point(0, 0)").unwrap();
+        for i in 0..500 {
+            let label = format!("P{i}");
+            let point = state
+                .construction
+                .add_point(
+                    &label,
+                    Point2 {
+                        x: i as f64 / 50.0,
+                        y: 1.0,
+                    },
+                )
+                .unwrap();
+            state
+                .construction
+                .add_two_point_geometry(&format!("s{i}"), MathType::Segment2, a, point)
+                .unwrap();
+        }
+        let start = std::time::Instant::now();
+        for _ in 0..100 {
+            std::hint::black_box(prepare_scene(&state, 1000.0, 700.0));
+        }
+        println!(
+            "500 segments, 100 CPU scene preparations: {:.3} ms/scene",
+            start.elapsed().as_secs_f64() * 10.0
+        );
     }
 
     /// Repeatable local benchmark; run explicitly with `cargo test --release ... --ignored`.
