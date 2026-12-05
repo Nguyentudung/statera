@@ -3,6 +3,15 @@
 use crate::construction::{Construction, MathType, ObjectId, ObjectStatus};
 use crate::viewport::{Point2, Viewport2D, ViewportError};
 
+/// Visible mathematical rectangle. Screen dimensions remain in `SamplingConfig`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GraphBounds {
+    pub x_min: f64,
+    pub x_max: f64,
+    pub y_min: f64,
+    pub y_max: f64,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct SamplingConfig {
     pub width_px: u32,
@@ -56,7 +65,7 @@ pub struct SampledCurve {
 struct Sampler<'a> {
     construction: &'a Construction,
     function: ObjectId,
-    viewport: Viewport2D,
+    y_pixels_per_unit: f64,
     config: SamplingConfig,
     curve: SampledCurve,
     current: Vec<Point2>,
@@ -104,11 +113,19 @@ impl<'a> Sampler<'a> {
         }
         let m = self.sample(mx);
         if a.is_none() && m.is_none() && b.is_none() {
-            self.flush();
-            return;
+            if depth >= self.config.max_depth || self.curve.truncated {
+                self.flush();
+                return;
+            }
+            let q1 = self.sample(ax + (bx - ax) / 4.0);
+            let q3 = self.sample(ax + (bx - ax) * 0.75);
+            if q1.is_none() && q3.is_none() {
+                self.flush();
+                return;
+            }
         }
         if let (Some(a), Some(m), Some(b)) = (a, m, b) {
-            let error_px = ((a.y / 2.0 + b.y / 2.0) - m.y).abs() * self.viewport.scale();
+            let error_px = ((a.y / 2.0 + b.y / 2.0) - m.y).abs() * self.y_pixels_per_unit;
             if error_px.is_finite() && error_px <= self.config.tolerance_px {
                 self.emit(a, b);
                 return;
@@ -130,6 +147,35 @@ pub fn sample_function(
     viewport: Viewport2D,
     config: SamplingConfig,
 ) -> Result<SampledCurve, SampleError> {
+    let top_left = viewport
+        .screen_to_world(Point2 { x: 0.0, y: 0.0 })
+        .map_err(SampleError::Viewport)?;
+    let bottom_right = viewport
+        .screen_to_world(Point2 {
+            x: f64::from(config.width_px),
+            y: f64::from(config.height_px),
+        })
+        .map_err(SampleError::Viewport)?;
+    sample_function_in_bounds(
+        construction,
+        function,
+        GraphBounds {
+            x_min: top_left.x,
+            x_max: bottom_right.x,
+            y_min: bottom_right.y,
+            y_max: top_left.y,
+        },
+        config,
+    )
+}
+
+/// Sample over explicit world-space bounds with independent X and Y scales.
+pub fn sample_function_in_bounds(
+    construction: &Construction,
+    function: ObjectId,
+    bounds: GraphBounds,
+    config: SamplingConfig,
+) -> Result<SampledCurve, SampleError> {
     if config.width_px == 0
         || config.height_px == 0
         || config.max_evaluations == 0
@@ -141,6 +187,12 @@ pub fn sample_function(
         || config
             .domain
             .is_some_and(|(lo, hi)| !lo.is_finite() || !hi.is_finite() || lo > hi)
+        || !bounds.x_min.is_finite()
+        || !bounds.x_max.is_finite()
+        || !bounds.y_min.is_finite()
+        || !bounds.y_max.is_finite()
+        || bounds.x_min >= bounds.x_max
+        || bounds.y_min >= bounds.y_max
     {
         return Err(SampleError::InvalidConfig);
     }
@@ -153,18 +205,18 @@ pub fn sample_function(
     if !matches!(obj.status, ObjectStatus::Valid(_)) {
         return Err(SampleError::Unavailable(obj.status.clone()));
     }
-    let left = viewport
-        .screen_to_world(Point2 { x: 0.0, y: 0.0 })
-        .map_err(SampleError::Viewport)?
-        .x;
-    let right = viewport
-        .screen_to_world(Point2 {
-            x: f64::from(config.width_px),
-            y: 0.0,
-        })
-        .map_err(SampleError::Viewport)?
-        .x;
-    let (mut left, mut right) = (left, right);
+    let x_range = bounds.x_max - bounds.x_min;
+    let y_range = bounds.y_max - bounds.y_min;
+    let x_pixels_per_unit = f64::from(config.width_px) / x_range;
+    let y_pixels_per_unit = f64::from(config.height_px) / y_range;
+    if !x_pixels_per_unit.is_finite()
+        || !y_pixels_per_unit.is_finite()
+        || x_pixels_per_unit <= 0.0
+        || y_pixels_per_unit <= 0.0
+    {
+        return Err(SampleError::InvalidConfig);
+    }
+    let (mut left, mut right) = (bounds.x_min, bounds.x_max);
     if let Some((lo, hi)) = config.domain {
         left = left.max(lo);
         right = right.min(hi);
@@ -172,7 +224,7 @@ pub fn sample_function(
     let mut sampler = Sampler {
         construction,
         function,
-        viewport,
+        y_pixels_per_unit,
         config,
         curve: SampledCurve {
             segments: Vec::new(),
@@ -184,7 +236,7 @@ pub fn sample_function(
     if left >= right {
         return Ok(sampler.curve);
     }
-    let width_px = (right - left) * viewport.scale();
+    let width_px = (right - left) * x_pixels_per_unit;
     if !width_px.is_finite() {
         return Err(SampleError::InvalidConfig);
     }

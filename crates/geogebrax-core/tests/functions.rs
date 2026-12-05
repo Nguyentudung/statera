@@ -66,6 +66,7 @@ fn function_domains_and_invalid_definitions_are_explicit() {
     assert_eq!(c.evaluate_function(f, -1.0), Err(Error::Domain));
     assert_eq!(c.evaluate_function(f, 0.0), Err(Error::NonFinite));
     assert_eq!(c.evaluate_function(f, f64::INFINITY), Err(Error::NonFinite));
+    assert_eq!(c.evaluate_function(f, f64::NAN), Err(Error::Domain));
     let reciprocal = c.add_function("r", "x", "1/x").unwrap();
     assert_eq!(
         c.evaluate_function(reciprocal, 0.0),

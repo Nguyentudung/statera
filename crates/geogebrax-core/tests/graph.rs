@@ -1,5 +1,7 @@
 use geogebrax_core::construction::Construction;
-use geogebrax_core::graph::{SampleError, SamplingConfig, sample_function};
+use geogebrax_core::graph::{
+    GraphBounds, SampleError, SamplingConfig, sample_function, sample_function_in_bounds,
+};
 use geogebrax_core::viewport::{Point2, Viewport2D};
 
 fn view() -> Viewport2D {
@@ -141,5 +143,82 @@ fn changing_captured_scalar_changes_sampled_curve() {
     assert_eq!(
         after.segments[0].points[0].y,
         2.0 * before.segments[0].points[0].y
+    );
+}
+
+#[test]
+fn explicit_mathematical_bounds_use_independent_axis_scales() {
+    let mut c = Construction::new();
+    let f = c.add_function("f", "x", "x^2").unwrap();
+    let bounds = GraphBounds {
+        x_min: -2.0,
+        x_max: 2.0,
+        y_min: -1.0,
+        y_max: 9.0,
+    };
+    let config = SamplingConfig {
+        width_px: 1000,
+        height_px: 500,
+        base_step_px: 32.0,
+        ..SamplingConfig::default()
+    };
+    let curve = sample_function_in_bounds(&c, f, bounds, config).unwrap();
+    assert_eq!(curve.segments.len(), 1);
+    let points = &curve.segments[0].points;
+    assert_eq!(points.first().unwrap().x, -2.0);
+    assert_eq!(points.last().unwrap().x, 2.0);
+    for pair in points.windows(2) {
+        let x = (pair[0].x + pair[1].x) / 2.0;
+        let chord = (pair[0].y + pair[1].y) / 2.0;
+        assert!((x * x - chord).abs() * 50.0 <= config.tolerance_px + 1e-9);
+    }
+    assert_eq!(
+        sample_function_in_bounds(
+            &c,
+            f,
+            GraphBounds {
+                x_max: -2.0,
+                ..bounds
+            },
+            config
+        ),
+        Err(SampleError::InvalidConfig)
+    );
+    assert_eq!(
+        sample_function_in_bounds(
+            &c,
+            f,
+            GraphBounds {
+                y_min: f64::NAN,
+                ..bounds
+            },
+            config
+        ),
+        Err(SampleError::InvalidConfig)
+    );
+}
+
+#[test]
+fn quarter_probes_find_a_defined_island() {
+    let mut c = Construction::new();
+    let f = c.add_function("f", "x", "sqrt(0.01-(x-0.25)^2)").unwrap();
+    let bounds = GraphBounds {
+        x_min: 0.0,
+        x_max: 1.0,
+        y_min: -1.0,
+        y_max: 1.0,
+    };
+    let config = SamplingConfig {
+        base_step_px: 800.0,
+        ..SamplingConfig::default()
+    };
+    let curve = sample_function_in_bounds(&c, f, bounds, config).unwrap();
+    assert!(!curve.segments.is_empty());
+    assert!(
+        curve
+            .segments
+            .iter()
+            .flat_map(|s| &s.points)
+            .all(|p| p.x >= 0.15 && p.x <= 0.35)
     );
 }

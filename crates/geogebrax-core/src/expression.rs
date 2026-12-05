@@ -121,21 +121,21 @@ fn tokenize(src: &str) -> Result<Vec<Token>, Error> {
                         message: "expected digit",
                     });
                 }
-                if pos < bytes.len() && matches!(bytes[pos], b'e' | b'E') {
-                    pos += 1;
-                    if pos < bytes.len() && matches!(bytes[pos], b'+' | b'-') {
-                        pos += 1;
+                let exponent_end = if pos < bytes.len() && matches!(bytes[pos], b'e' | b'E') {
+                    let mut end = pos + 1;
+                    if end < bytes.len() && matches!(bytes[end], b'+' | b'-') {
+                        end += 1;
                     }
-                    let exponent_start = pos;
-                    while pos < bytes.len() && bytes[pos].is_ascii_digit() {
-                        pos += 1;
+                    let digits_start = end;
+                    while end < bytes.len() && bytes[end].is_ascii_digit() {
+                        end += 1;
                     }
-                    if pos == exponent_start {
-                        return Err(Error::Syntax {
-                            offset: start,
-                            message: "invalid exponent",
-                        });
-                    }
+                    (end > digits_start).then_some(end)
+                } else {
+                    None
+                };
+                if let Some(end) = exponent_end {
+                    pos = end;
                 }
                 let value = src[start..pos].parse::<f64>().map_err(|_| Error::Syntax {
                     offset: start,
@@ -371,6 +371,8 @@ mod tests {
         assert_eq!(eval("x^2", 3.0), Ok(9.0));
         assert!((eval("sin(pi/2)+cos(0)", 0.0).unwrap() - 2.0).abs() < 1e-12);
         assert_eq!(eval("sqrt(9)+log(100)+ln(e)", 0.0), Ok(6.0));
+        assert_eq!(eval("2e", 0.0), Ok(2.0 * std::f64::consts::E));
+        assert_eq!(eval("2e3", 0.0), Ok(2000.0));
     }
 
     #[test]

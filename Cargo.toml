@@ -1,10 +1,15 @@
 [workspace]
-members = [
-    "crates/geogebrax-core",
-]
+members = ["crates/geogebrax-core", "apps/geogebrax-desktop"]
 resolver = "2"
 
 [workspace.package]
-version = "0.0.1"
+version = "0.0.2"
 edition = "2024"
 license = "MIT"
+
+[workspace.dependencies]
+gpui = { version = "=0.2.2", default-features = false }
+
+[patch.crates-io]
+# xattr 0.2.3 refers to libc::ENOATTR, removed on Linux; ENODATA is the Linux equivalent.
+xattr = { path = "vendor/xattr" }

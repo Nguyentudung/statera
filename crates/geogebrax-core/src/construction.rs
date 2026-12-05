@@ -184,6 +184,17 @@ impl Construction {
         })
     }
 
+    /// Local parameter name for a one-variable function, if this object is one.
+    pub fn function_parameter(&self, id: ObjectId) -> Result<Option<&str>, ConstructionError> {
+        let obj = self
+            .get(id)
+            .ok_or(ConstructionError::MissingDependency(id))?;
+        Ok(match &self.operations[&obj.producer].definition {
+            Definition::Function { parameter, .. } => Some(parameter),
+            _ => None,
+        })
+    }
+
     fn check_label(&self, label: &str, except: Option<ObjectId>) -> Result<(), ConstructionError> {
         if !Self::valid_identifier(label) {
             return Err(ConstructionError::InvalidLabel(label.into()));
