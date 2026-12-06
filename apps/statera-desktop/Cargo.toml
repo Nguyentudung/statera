@@ -1,0 +1,22 @@
+[package]
+name = "statera-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Statera native probability and statistics workbench"
+
+[dependencies]
+statera-core = { path = "../../crates/statera-core" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# GNOME's Wayland compositor does not offer server decorations; use XWayland.
+gpui = { workspace = true, features = ["x11"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui = { workspace = true, features = ["windows-manifest"] }
+
+[target.'cfg(target_os = "windows")'.build-dependencies]
+embed-resource = "=3.0.12"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui.workspace = true

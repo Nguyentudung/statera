@@ -1,8 +1,0 @@
-[package]
-name = "geogebrax-core"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-description = "UI-independent mathematical core for GeoGebraX"
-
-[dependencies]

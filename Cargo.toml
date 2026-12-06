@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/geogebrax-core", "apps/geogebrax-desktop"]
+members = ["crates/statera-core", "apps/statera-desktop"]
 resolver = "2"
 
 [workspace.package]
@@ -9,6 +9,9 @@ license = "MIT"
 
 [workspace.dependencies]
 gpui = { version = "=0.2.2", default-features = false }
+statrs = { version = "=0.19.1", default-features = false, features = ["std"] }
+rand = "=0.10.4"
+rand_distr = "=0.6.0"
 
 [patch.crates-io]
 # xattr 0.2.3 refers to libc::ENOATTR, removed on Linux; ENODATA is the Linux equivalent.

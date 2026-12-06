@@ -1,22 +1,34 @@
-# GeoGebraX
+# Statera
 
-[![CI](https://github.com/Nguyentudung/geogebrax/actions/workflows/ci.yml/badge.svg)](https://github.com/Nguyentudung/geogebrax/actions/workflows/ci.yml)
+**Probability · Statistics · Simulation**
 
-A Rust-native mathematical desktop application under incremental development. The UI-independent core includes Cartesian viewport transforms, scalar expressions, a typed construction registry with dependency updates, first-class functions, and 2D graph sampling. The GPUI desktop shell provides a native graphing window with function input, an Algebra View, and pan/zoom.
+Statera is a Rust-native desktop workbench for probability models, descriptive analysis, and reproducible numerical experiments. The computational core is independent of GPUI.
 
-The Cargo workspace centralizes package version (`0.0.2`), Rust edition (`2024`), and MIT license metadata in the root manifest. New workspace crates should inherit these fields.
+Version: **0.0.2**.
 
-Current version: **0.0.2**. Release downloads, when published, are at [GitHub Releases](https://github.com/Nguyentudung/geogebrax/releases). The release workflow targets Linux x86_64 (`.tar.gz` and `.deb`), Windows x86_64 (`.zip`), and macOS Apple Silicon and Intel (`.dmg`). These cross-platform packages have not yet been verified by a GitHub Actions release run; see [release instructions](docs/RELEASING.md).
+## Workspaces
 
-## Development
+- **Overview:** current model, theoretical mean, sample mean, and experiment size.
+- **Probability:** interactive Bayes calculator with prior, likelihood, false-positive rate, evidence, and posterior.
+- **Distribution Lab:** Normal, Uniform, Binomial, and Poisson models; parameter controls, PDF/PMF, CDF, interval probability, moments, formulas, and seeded sampling.
+- **Statistical Analysis:** 20-bin histogram and descriptive summary of a seeded sample.
+- **Simulation Lab:** running sample mean versus theoretical mean, configurable draw count, and repeatable seeds.
+
+Statistical Inference is planned and has no active workspace yet. Dataset import, arbitrary parameter entry, and additional models are not implemented.
+
+## Build and run
 
 ```sh
+cargo run -p statera-desktop
+cargo run -p statera-desktop -- --version
+cargo fmt --all -- --check
+cargo check --workspace
 cargo test --workspace
 cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo run --release -p geogebrax-desktop
-cargo run --release -p geogebrax-desktop -- --version
 ```
 
-The Linux desktop build requires X11 or XWayland (`DISPLAY` set) for a native window manager title bar. Ubuntu GNOME Wayland sessions can run it through XWayland; a Wayland-only session is not currently supported.
+On Linux, GPUI 0.2.2 currently uses X11/XWayland and requires `DISPLAY`. The current version has been launched and visually inspected on Ubuntu GNOME/XWayland. Windows and macOS packaging remains subject to GitHub Actions verification.
 
-The [GeoGebra architecture survey](docs/GEOGEBRA_ARCHITECTURE.md), [feature inventory](docs/FEATURE_INVENTORY.md), [Rust architecture](docs/RUST_ARCHITECTURE.md), [construction model](docs/CONSTRUCTION_MODEL.md), [function engine](docs/FUNCTION_ENGINE.md), [desktop guide](docs/DESKTOP_MVP.md), [GPUI architecture](docs/GPUI_ARCHITECTURE.md), [release instructions](docs/RELEASING.md), and [porting notes](docs/PORTING_NOTES.md) document the source research, implementation scope and licensing boundaries.
+The hamburger menu switches between **Dark** and **Light** without restarting. The preference is stored under `XDG_CONFIG_HOME/statera/theme` on Linux, or `~/.config/statera/theme` when `XDG_CONFIG_HOME` is absent.
+
+See [architecture](docs/STATERA_ARCHITECTURE.md), [theme design](docs/STATERA_THEMES.md), [roadmap](docs/STATERA_ROADMAP.md), and [release procedure](docs/RELEASING.md).

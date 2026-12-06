@@ -7,42 +7,42 @@ target="${2:?usage: package-linux.sh VERSION TARGET}"
 [[ "$target" == x86_64-unknown-linux-gnu ]] || { echo 'unsupported Linux target' >&2; exit 1; }
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-binary="$root/target/$target/release/geogebrax-desktop"
+binary="$root/target/$target/release/statera-desktop"
 [[ -x "$binary" ]] || { echo "missing executable: $binary" >&2; exit 1; }
-[[ "$("$binary" --version)" == "GeoGebraX $version" ]] || { echo 'executable version mismatch' >&2; exit 1; }
+[[ "$("$binary" --version)" == "Statera $version" ]] || { echo 'executable version mismatch' >&2; exit 1; }
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
-mkdir -p "$root/dist" "$stage/portable" "$stage/deb/DEBIAN" "$stage/deb/usr/bin" "$stage/deb/usr/share/applications" "$stage/deb/usr/share/doc/geogebrax"
-install -m755 "$binary" "$stage/portable/geogebrax-desktop"
+mkdir -p "$root/dist" "$stage/portable" "$stage/deb/DEBIAN" "$stage/deb/usr/bin" "$stage/deb/usr/share/applications" "$stage/deb/usr/share/doc/statera"
+install -m755 "$binary" "$stage/portable/statera-desktop"
 sed "s/VERSION/$version/g" "$root/scripts/packaging/README-linux.txt" > "$stage/portable/README.txt"
-install -m644 "$root/scripts/packaging/geogebrax.desktop" "$stage/portable/geogebrax.desktop"
+install -m644 "$root/scripts/packaging/statera.desktop" "$stage/portable/statera.desktop"
 install -m644 "$root/LICENSE" "$stage/portable/LICENSE"
-tar -C "$stage/portable" -czf "$root/dist/geogebrax-$version-linux-x86_64.tar.gz" .
+tar -C "$stage/portable" -czf "$root/dist/statera-$version-linux-x86_64.tar.gz" .
 
-install -m755 "$binary" "$stage/deb/usr/bin/geogebrax-desktop"
-install -m644 "$root/scripts/packaging/geogebrax.desktop" "$stage/deb/usr/share/applications/geogebrax.desktop"
-install -m644 "$root/LICENSE" "$stage/deb/usr/share/doc/geogebrax/copyright"
-sed "s/VERSION/$version/g" "$root/scripts/packaging/README-linux.txt" > "$stage/deb/usr/share/doc/geogebrax/README"
-chmod 644 "$stage/deb/usr/share/doc/geogebrax/README"
+install -m755 "$binary" "$stage/deb/usr/bin/statera-desktop"
+install -m644 "$root/scripts/packaging/statera.desktop" "$stage/deb/usr/share/applications/statera.desktop"
+install -m644 "$root/LICENSE" "$stage/deb/usr/share/doc/statera/copyright"
+sed "s/VERSION/$version/g" "$root/scripts/packaging/README-linux.txt" > "$stage/deb/usr/share/doc/statera/README"
+chmod 644 "$stage/deb/usr/share/doc/statera/README"
 cat > "$stage/deb/DEBIAN/control" <<EOF
-Package: geogebrax
+Package: statera
 Version: $version
 Section: education
 Priority: optional
 Architecture: amd64
-Maintainer: GeoGebraX project <https://github.com/Nguyentudung/geogebrax>
+Maintainer: Statera project
 Depends: libc6, libgcc-s1, libxcb1, libxcb-xkb1, libxkbcommon0, libxkbcommon-x11-0, libvulkan1, libfontconfig1
-Description: Native mathematical graphing application
- GeoGebraX provides a two-dimensional graphing desktop application.
+Description: Native probability and statistics workbench
+ Statera provides distribution analysis, descriptive statistics and simulation.
 EOF
 find "$stage/deb" -type d -exec chmod 755 {} +
-dpkg-deb --build --root-owner-group "$stage/deb" "$root/dist/geogebrax-$version-linux-x86_64.deb"
-test -s "$root/dist/geogebrax-$version-linux-x86_64.tar.gz"
-test -s "$root/dist/geogebrax-$version-linux-x86_64.deb"
-[[ "$(dpkg-deb --field "$root/dist/geogebrax-$version-linux-x86_64.deb" Version)" == "$version" ]] || { echo 'Debian version mismatch' >&2; exit 1; }
+dpkg-deb --build --root-owner-group "$stage/deb" "$root/dist/statera-$version-linux-x86_64.deb"
+test -s "$root/dist/statera-$version-linux-x86_64.tar.gz"
+test -s "$root/dist/statera-$version-linux-x86_64.deb"
+[[ "$(dpkg-deb --field "$root/dist/statera-$version-linux-x86_64.deb" Version)" == "$version" ]] || { echo 'Debian version mismatch' >&2; exit 1; }
 mkdir -p "$stage/verify-tar" "$stage/verify-deb"
-tar -C "$stage/verify-tar" -xzf "$root/dist/geogebrax-$version-linux-x86_64.tar.gz"
-dpkg-deb --extract "$root/dist/geogebrax-$version-linux-x86_64.deb" "$stage/verify-deb"
-[[ "$("$stage/verify-tar/geogebrax-desktop" --version)" == "GeoGebraX $version" ]] || { echo 'tar executable version mismatch' >&2; exit 1; }
-[[ "$("$stage/verify-deb/usr/bin/geogebrax-desktop" --version)" == "GeoGebraX $version" ]] || { echo 'Debian executable version mismatch' >&2; exit 1; }
+tar -C "$stage/verify-tar" -xzf "$root/dist/statera-$version-linux-x86_64.tar.gz"
+dpkg-deb --extract "$root/dist/statera-$version-linux-x86_64.deb" "$stage/verify-deb"
+[[ "$("$stage/verify-tar/statera-desktop" --version)" == "Statera $version" ]] || { echo 'tar executable version mismatch' >&2; exit 1; }
+[[ "$("$stage/verify-deb/usr/bin/statera-desktop" --version)" == "Statera $version" ]] || { echo 'Debian executable version mismatch' >&2; exit 1; }
